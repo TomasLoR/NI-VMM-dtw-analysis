@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DNA Sequence Analysis Results - DTW</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <h1>DNA Sequence Analysis Results</h1>
+        <p class="subtitle">Dynamic Time Warping (DTW) Similarity Search</p>
+        
+        <a href="/" class="back-link">← Zpět na úvodní stránku</a>
+        
+        <div class="result-section">
+            <h3>Vstupní sekvence</h3>
+            <p><strong>Délka:</strong> <span id="inputLength"></span> bází</p>
+            <p><strong>Sekvence:</strong> <span id="inputSeq"></span></p>
+            <div class="chart-container">
+                <canvas id="inputChart"></canvas>
+            </div>
+        </div>
+        
+        <div class="result-section">
+            <h3>Nejpodobnější sekvence (DTW)</h3>
+            <p><strong>Celkem analyzováno:</strong> <span id="dbCount"></span> sekvencí</p>
+            <p class="sorting-info">Seřazeno podle DTW vzdálenosti (menší = podobnější)</p>
+            <div id="similarSequences"></div>
+        </div>
+        
+        <a href="/" class="back-link">← Zpět na úvodní stránku</a>
+    </div>
+    
+    <script>
+        // load data from sessionStorage
+        const data = JSON.parse(sessionStorage.getItem('analysisData'));
+        
+        if (!data) {
+            window.location.href = '/';
+        } else {
+            displayResults(data);
+        }
+        
+        function displayResults(data) {
+            // input sequence
+            document.getElementById('inputLength').textContent = data.input_length;
+            const seqPreview = data.input_sequence.length > 100 ? 
+                data.input_sequence.substring(0, 100) + '...' : 
+                data.input_sequence;
+            document.getElementById('inputSeq').textContent = seqPreview;
+            
+            // create chart for input sequence
+            createChart('inputChart', 'Časová řada vstupní sekvence', data.input_timeseries, '#667eea');
+            
+            // database sequences count
+            document.getElementById('dbCount').textContent = data.database_count;
+            
+            // display all similar sequences
+            const similarContainer = document.getElementById('similarSequences');
+            similarContainer.innerHTML = '';
+            
+            data.all_sequences.forEach((seq, index) => {
+                const rank = index + 1;
+                const wrapper = document.createElement('div');
+                wrapper.className = 'sequence-item rank-' + rank;
+                
+                const header = document.createElement('h4');
+                header.innerHTML = `
+                    <span>${seq.filename}</span>
+                    <span class="rank-badge">#${rank}</span>
+                `;
+                
+                const distanceInfo = document.createElement('div');
+                distanceInfo.className = 'distance-info';
+                distanceInfo.innerHTML = `
+                    DTW Vzdálenost: <span class="distance-value">${seq.distance.toFixed(2)}</span>
+                `;
+                
+                const chartContainer = document.createElement('div');
+                chartContainer.className = 'chart-container';
+                
+                const canvas = document.createElement('canvas');
+                canvas.id = 'similarChart' + index;
+                
+                chartContainer.appendChild(canvas);
+                wrapper.appendChild(header);
+                wrapper.appendChild(distanceInfo);
+                wrapper.appendChild(chartContainer);
+                similarContainer.appendChild(wrapper);
+
+                // create comparison chart (both sequences overlayed)
+                createComparisonChart(
+                    canvas.id, 
+                    `Porovnání časových řad - DTW Alignment`, 
+                    data.input_timeseries,
+                    seq.timeseries,
+                    '#667eea',  // Input color (purple)
+                    '#4caf50',  // DB sequence color (green)
+                    seq.warping_path  // DTW warping path
+                );
+            });
+        }
+
+        function getCommonOptions(title, showLegend) {
+            return {
+                responsive: true,
+                maintainAspectRatio: true,
+                aspectRatio: 3,
+                plugins: {
+                    legend: {
+                        display: showLegend,
+                        position: 'top',
+                        labels: {
+                            filter: item => item.text !== ''
+                        }
+                    },
+                    title: {
+                        display: true,
+                        text: title,
+                        font: { size: 14 }
+                    }
+                },
+                scales: {
+                    x: {
+                        title: { display: true, text: 'Pozice v sekvenci' },
+                        ticks: { maxTicksLimit: 20 }
+                    },
+                    y: {
+                        title: { display: true, text: 'Kumulativní hodnota' }
+                    }
+                },
+                interaction: {
+                    intersect: false,
+                    mode: 'index'
+                }
+            };
+        }
+        
+        function createChart(canvasId, title, data, color) {
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            
+            new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: Array.from({length: data.length}, (_, i) => i),
+                    datasets: [{
+                        label: title,
+                        data: data,
+                        borderColor: color,
+                        backgroundColor: color + '20',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.1,
+                        pointRadius: 0,
+                        pointHoverRadius: 4
+                    }]
+                },
+                options: getCommonOptions(title, false)
+            });
+        }
+        
+        function createComparisonChart(canvasId, title, inputData, dbData, inputColor, dbColor, warpingPath) {
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            
+            // prepare datasets
+            const datasets = [
+                {
+                    label: 'Vstupní sekvence',
+                    data: inputData.map((y, x) => ({x, y})),
+                    borderColor: inputColor,
+                    backgroundColor: inputColor + '20',
+                    borderWidth: 2,
+                    fill: false,
+                    tension: 0.1,
+                    pointRadius: 0,
+                    pointHoverRadius: 4,
+                    showLine: true
+                },
+                {
+                    label: 'Databázová sekvence',
+                    data: dbData.map((y, x) => ({x, y})),
+                    borderColor: dbColor,
+                    backgroundColor: dbColor + '20',
+                    borderWidth: 2,
+                    fill: false,
+                    tension: 0.1,
+                    pointRadius: 0,
+                    pointHoverRadius: 4,
+                    showLine: true
+                }
+            ];
+            
+            // add alignment lines from warping path
+            if (warpingPath && warpingPath.length > 0) {
+                // create lines connecting aligned points
+                const step = Math.max(1, Math.floor(warpingPath.length /50)); // show max 50 lines
+                for (let i = 0; i < warpingPath.length; i += step) {
+                    const [inputIdx, dbIdx] = warpingPath[i];
+                    datasets.push({
+                        label: i === 0 ? 'DTW Alignment' : '',
+                        data: [
+                            {x: inputIdx, y: inputData[inputIdx]},
+                            {x: dbIdx, y: dbData[dbIdx]}
+                        ],
+                        borderColor: 'gray',
+                        borderWidth: 2,
+                        borderDash: [3, 3],
+                        pointRadius: 0,
+                        showLine: true,
+                        fill: false
+                    });
+                }
+            }
+            
+            new Chart(ctx, {
+                type: 'scatter',
+                data: { datasets },
+                options: getCommonOptions(title, true)
+            });
+        }
+    </script>
+</body>
+</html>
